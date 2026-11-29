@@ -92,8 +92,8 @@ func (t *Tracker) Config() Config {
 	return t.cfg
 }
 
-// guest measures one admitted VM. The reserve is capped by the virtual size: a guest cannot add more than its
-// disk has room for. Callers hold t.mu.
+// guest measures one admitted VM. The reserve is capped by the virtual size: a guest cannot write more new
+// blocks than its disk holds. Callers hold t.mu.
 func (t *Tracker) guest(e *entry) Guest {
 	g := Guest{Reserve: t.cfg.ReservePerVM}
 	if !e.attached {
@@ -108,8 +108,10 @@ func (t *Tracker) guest(e *entry) Guest {
 	if now > e.baseline {
 		g.Grown = now - e.baseline
 	}
-	if e.virtual > e.baseline && e.virtual-e.baseline < g.Reserve {
-		g.Reserve = e.virtual - e.baseline
+	// New blocks cannot be more than the virtual size of the disk. The baseline is not taken off: a guest that rewrites shared
+	// clone blocks uses new space without a change of st_blocks, so the room left is the virtual size minus the growth.
+	if e.virtual > 0 && e.virtual < g.Reserve {
+		g.Reserve = e.virtual
 	}
 	e.lastGrown = g.Grown
 	return g
@@ -182,7 +184,10 @@ func (t *Tracker) Attach(key string, paths ...string) uint64 {
 	for i, p := range paths {
 		st, err := t.stat(p)
 		if err != nil {
-			continue
+			// No baseline means shared clone blocks would count as growth later. Stay unattached: the full reserve holds.
+			e.attached = false
+			e.baseline, e.virtual = 0, 0
+			return 0
 		}
 		e.baseline = satAdd(e.baseline, st.Allocated)
 		if i == 0 {

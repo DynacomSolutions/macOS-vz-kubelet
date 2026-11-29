@@ -52,8 +52,10 @@ func (c *MacOSClient) acquirePermit(ctx context.Context, key types.NamespacedNam
 	for {
 		select {
 		case c.vmPermits <- struct{}{}:
-			if !c.admitSpace(ctx, spaceKey, refusals) {
+			admitted := c.admitSpace(ctx, spaceKey, refusals)
+			if !admitted {
 				<-c.vmPermits
+				c.writeSpaceMetrics(ctx) // after the slot is back: the write does disk work
 				refusals++
 				if err := sleepCtx(ctx, spaceRetryInterval); err != nil {
 					c.space.Forget(spaceKey)
@@ -61,6 +63,7 @@ func (c *MacOSClient) acquirePermit(ctx context.Context, key types.NamespacedNam
 				}
 				continue
 			}
+			c.writeSpaceMetrics(ctx)
 			err := c.markPermitAcquired(key)
 			if err != nil {
 				<-c.vmPermits

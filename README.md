@@ -459,10 +459,12 @@ remaining reserve of a running VM = max(0, VZ_VM_RESERVE_BYTES - bytes its clone
   is freed. The kubelet never stops or pauses a running VM.
 - Growth is the allocated size (`st_blocks`) of the clone files `macosvz_file_*.<pod uid>` in the temp directory now, minus their
   allocated size right after the clone (a clone shares blocks with the cached image, so only later growth counts).
-- The reserve of a VM cannot be more than the room that the virtual size of its boot disk leaves. The log line
-  `VM clone disk virtual size` shows the virtual size of each admitted VM.
+- The reserve of a VM cannot be more than the virtual size of its boot disk (a guest cannot write more new blocks than the disk
+  holds). The log line `VM clone disk virtual size` shows the virtual size of each admitted VM.
 - Blocks that the guest overwrites inside shared clone blocks use new space but do not raise `st_blocks`. The guard then counts
   too much reserve, which is the safe direction, and the live `free` value already shows the used space.
+- With the guard off (`VZ_VM_MIN_FREE_BYTES=0`) and when the provider stops, the kubelet removes `mac_node_vm_admission.prom`, so old
+  values never look live.
 
 #### Networking and side-cars
 

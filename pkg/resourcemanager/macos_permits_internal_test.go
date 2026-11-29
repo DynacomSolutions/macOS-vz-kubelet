@@ -100,7 +100,8 @@ func TestAcquirePermitWaitsForFreeSpace(t *testing.T) {
 		t.Fatal("the pod started without room to grow")
 	case <-time.After(50 * time.Millisecond):
 	}
-	assert.Empty(t, c.vmPermits, "a waiting pod does not hold a VM slot")
+	// The retry loop holds the slot for a moment at each check, so look for the moment when it is free.
+	require.Eventually(t, func() bool { return len(c.vmPermits) == 0 }, 2*time.Second, time.Millisecond, "a waiting pod does not keep a VM slot")
 
 	free.Store(100 << 30)
 	select {

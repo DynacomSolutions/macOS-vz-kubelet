@@ -32,7 +32,6 @@ func (c *MacOSClient) admitSpace(ctx context.Context, key string, refusals int) 
 		return true
 	}
 	d, err := c.space.TryAdmit(key)
-	c.writeSpaceMetrics(ctx)
 	logger := log.G(ctx).WithField("pod", key)
 	switch {
 	case err != nil:
@@ -67,6 +66,8 @@ func (c *MacOSClient) writeSpaceMetrics(ctx context.Context) {
 	if c.space == nil || c.spaceMetricsDir == "" {
 		return
 	}
+	c.spaceMetricsMu.Lock()
+	defer c.spaceMetricsMu.Unlock()
 	if err := vmspace.WriteMetrics(c.spaceMetricsDir, c.space.Snapshot()); err != nil {
 		log.G(ctx).WithError(err).Warn("VM admission: cannot write the metrics file")
 	}
@@ -81,6 +82,8 @@ func (c *MacOSClient) runSpaceMetrics(ctx context.Context) {
 		select {
 		case <-t.C:
 		case <-ctx.Done():
+			// A stopped provider must not leave old values that look live.
+			vmspace.RemoveMetrics(c.spaceMetricsDir)
 			return
 		}
 	}

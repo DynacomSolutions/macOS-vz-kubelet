@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 
 	vmdata "github.com/agoda-com/macOS-vz-kubelet/internal/data/vm"
@@ -80,6 +81,7 @@ type MacOSClient struct {
 	// space is the free-space admission guard; nil turns it off (VZ_VM_MIN_FREE_BYTES=0).
 	space           *vmspace.Tracker
 	spaceMetricsDir string
+	spaceMetricsMu  sync.Mutex // one writer at a time: an older snapshot never replaces a newer one
 }
 
 // NewMacOSClient initializes a new MacOSClient instance.
@@ -104,6 +106,9 @@ func NewMacOSClient(ctx context.Context, eventRecorder event.EventRecorder, netw
 		cfg := c.space.Config()
 		log.G(ctx).Infof("VM free-space admission on: %d bytes must stay free, %d bytes reserve per VM, metrics dir %q", cfg.MinFree, cfg.ReservePerVM, c.spaceMetricsDir)
 		go c.runSpaceMetrics(ctx)
+	} else if c.spaceMetricsDir != "" {
+		// Guard off: remove an old file, so the node does not show old values as live and the missing-metrics alert shows the state.
+		vmspace.RemoveMetrics(c.spaceMetricsDir)
 	}
 	// Images referenced by any Pod/VM on this node must never be evicted.
 	c.downloadManager.SetInUse(func() (refs []string) {
@@ -390,6 +395,10 @@ func (c *MacOSClient) DeleteVirtualMachine(ctx context.Context, namespace string
 	// Registered first so it runs last: once the entry is deleted and the stack frame is dead,
 	// let the Go finalizer release the VZVirtualMachine (Code-Hex/vz has no explicit release).
 	defer runtime.GC()
+
+	// Runs after vms.Delete. A guard that was admitted while this Delete ran has no entry left to release its
+	// permit, so the free-space reserve is released by key here. Release is idempotent.
+	defer c.space.Release(types.NamespacedName{Namespace: namespace, Name: name}.String())
 
 	// Defers are LIFO: releasePermit runs first, then vms.Delete. releasePermit needs the entry
 	// (it releases only a permit the entry records as acquired, and never drains for a missing

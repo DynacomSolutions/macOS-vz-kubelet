@@ -99,8 +99,7 @@ func TestTrackerGrowthShrinksReserve(t *testing.T) {
 	require.True(t, d.Admit)
 	require.Equal(t, 80*gib, tr.Attach("a", "disk", "aux"), "the virtual size of the boot disk is reported")
 
-	// The guest has written 30 GiB since the clone: the same free space (70) is refused now,
-	// because the running VM may still add 10 GiB and the new one 40 GiB: 70 - 10 - 40 = 20 GiB >= 20 GB admits.
+	// The guest has written 30 GiB since the clone, so the running VM may still add 10 GiB and the new VM 40 GiB.
 	f.files["disk"] = DiskStat{Allocated: 46 * gib, Apparent: 80 * gib}
 	f.free = 55 * gib
 	d, _ = tr.TryAdmit("b")
@@ -119,22 +118,33 @@ func TestTrackerGrowthShrinksReserve(t *testing.T) {
 }
 
 func TestTrackerVirtualSizeCapsReserve(t *testing.T) {
-	// A disk with 8 GiB of room left in its virtual size cannot grow 40 GiB.
+	// A guest cannot write more new blocks than the virtual size of its disk, so a 20 GiB disk reserves 20 GiB, not 40.
+	// The baseline is not taken off: rewriting shared clone blocks uses new space without a change of st_blocks.
 	f := &fakeDisks{free: 60 * gib, files: map[string]DiskStat{"disk": {Allocated: 12 * gib, Apparent: 20 * gib}}}
 	tr := f.tracker(Config{MinFree: 20_000_000_000, ReservePerVM: 40 * gib})
 	_, _ = tr.TryAdmit("a")
 	tr.Attach("a", "disk")
 	snap := tr.Snapshot()
-	require.Equal(t, 8*gib, snap.VMs[0].Reserve)
-	require.Equal(t, 8*gib, snap.Reserved)
+	require.Equal(t, 20*gib, snap.VMs[0].Reserve)
+	require.Equal(t, 20*gib, snap.Reserved)
+
+	// A disk bigger than the budget keeps the budget.
+	f.files["disk"] = DiskStat{Allocated: 12 * gib, Apparent: 80 * gib}
+	require.Equal(t, 80*gib, tr.Attach("a", "disk"))
+	require.Equal(t, 40*gib, tr.Snapshot().VMs[0].Reserve)
 }
 
 func TestTrackerMissingCloneCountsFullReserve(t *testing.T) {
 	f := &fakeDisks{free: 100 * gib, files: map[string]DiskStat{}}
 	tr := f.tracker(Config{MinFree: 20_000_000_000, ReservePerVM: 40 * gib})
 	_, _ = tr.TryAdmit("a")
-	tr.Attach("a", "gone") // unreadable file: baseline 0, no growth seen, virtual size unknown
+	require.Equal(t, uint64(0), tr.Attach("a", "gone")) // unreadable file: the entry stays unattached
 	require.Equal(t, 40*gib, tr.Snapshot().Reserved)
+
+	// A file that appears later must not make the shared clone blocks count as growth.
+	f.files["gone"] = DiskStat{Allocated: 30 * gib, Apparent: 80 * gib}
+	require.Equal(t, 40*gib, tr.Snapshot().Reserved)
+	require.Equal(t, uint64(0), tr.Snapshot().VMs[0].Grown)
 }
 
 func TestStatFileUsesAllocatedSize(t *testing.T) {

@@ -35,7 +35,7 @@ func TestCheck(t *testing.T) {
 		{"idle node, plenty of room", 200 * gib, nil, true, 0, 0},
 		{"idle node, exactly at the limit", reserve + minFree, nil, true, 0, 0},
 		{"idle node, one byte short", reserve + minFree - 1, nil, false, 0, 1},
-		{"the 29 Nov case: 25 GiB free, no VM", 25 * gib, nil, false, 0, 0},
+		{"the 29 Nov case: 25 GiB free, no VM", 25 * gib, nil, false, 0, 40*gib + 20_000_000_000 - 25*gib},
 		{"one fresh VM running", 100 * gib, []Guest{{Reserve: reserve}}, true, reserve, 0},
 		{"one fresh VM running, over the limit", 80 * gib, []Guest{{Reserve: reserve}}, false, reserve, 2*reserve + minFree - 80*gib},
 		{"one VM half grown frees reserve", 80 * gib, []Guest{{Reserve: reserve, Grown: 20 * gib}}, true, 20 * gib, 0},
@@ -53,9 +53,6 @@ func TestCheck(t *testing.T) {
 			d := Check(tc.free, tc.running, reserve, minFree)
 			require.Equal(t, tc.admit, d.Admit)
 			require.Equal(t, tc.reserved, d.Reserved)
-			if tc.name == "the 29 Nov case: 25 GiB free, no VM" {
-				tc.shortfall = reserve + minFree - 25*gib
-			}
 			require.Equal(t, tc.shortfall, d.Shortfall)
 			if d.Admit {
 				require.GreaterOrEqual(t, tc.free-d.Reserved-reserve, uint64(minFree), "admission keeps the floor")

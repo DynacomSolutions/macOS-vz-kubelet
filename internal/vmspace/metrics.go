@@ -76,3 +76,11 @@ func WriteMetrics(dir string, s Snapshot) error {
 	ok = true
 	return nil
 }
+
+// RemoveMetrics deletes the metrics file of a stopped or disabled guard. A missing file is not an error.
+func RemoveMetrics(dir string) {
+	if dir == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(dir, MetricsFile))
+}

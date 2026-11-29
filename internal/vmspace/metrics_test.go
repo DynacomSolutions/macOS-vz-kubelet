@@ -41,6 +41,12 @@ func TestRenderAndWriteMetrics(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	require.Len(t, ents, 1, "no temporary file stays behind")
 
+	RemoveMetrics(dir)
+	_, err = os.Stat(filepath.Join(dir, MetricsFile))
+	require.True(t, os.IsNotExist(err), "the file is removed when the guard stops")
+	RemoveMetrics(dir) // a missing file is fine
+	RemoveMetrics("")
+
 	require.Error(t, WriteMetrics(filepath.Join(dir, "missing"), s))
 	require.NotContains(t, Render(Snapshot{}), "mac_node_vm_admission_free_bytes")
 }
