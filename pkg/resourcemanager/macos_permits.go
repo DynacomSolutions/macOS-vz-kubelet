@@ -37,17 +37,37 @@ func (g *permitGuard) Release(ctx context.Context) {
 	})
 }
 
-// acquirePermit blocks until a capacity permit is available or the context is cancelled.
+// spaceRetryInterval is how long a pod waits before the next free-space check after a refusal.
+var spaceRetryInterval = 5 * time.Second
+
+// acquirePermit blocks until a capacity permit is available and the host has room for the VM to grow,
+// or the context is cancelled. A refused pod is not failed: it gives its slot back and waits, so it stays
+// Pending and starts by itself when a running VM ends.
 func (c *MacOSClient) acquirePermit(ctx context.Context, key types.NamespacedName) (*permitGuard, error) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	spaceKey := key.String()
+	refusals := 0
 
 	for {
 		select {
 		case c.vmPermits <- struct{}{}:
+			admitted := c.admitSpace(ctx, spaceKey, refusals)
+			if !admitted {
+				<-c.vmPermits
+				c.writeSpaceMetrics(ctx) // after the slot is back: the write does disk work
+				refusals++
+				if err := sleepCtx(ctx, spaceRetryInterval); err != nil {
+					c.space.Forget(spaceKey)
+					return nil, err
+				}
+				continue
+			}
+			c.writeSpaceMetrics(ctx)
 			err := c.markPermitAcquired(key)
 			if err != nil {
 				<-c.vmPermits
+				c.space.Release(spaceKey)
 				log.G(ctx).WithError(err).Warn("failed to mark VM permit as acquired")
 				return nil, err
 			}
@@ -59,8 +79,20 @@ func (c *MacOSClient) acquirePermit(ctx context.Context, key types.NamespacedNam
 		case <-ticker.C:
 			log.G(ctx).Debug("waiting for resources to be available")
 		case <-ctx.Done():
+			c.space.Forget(spaceKey)
 			return nil, ctx.Err()
 		}
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -101,6 +133,7 @@ func (c *MacOSClient) releasePermit(ctx context.Context, key types.NamespacedNam
 
 	// Drain channel OUTSIDE Compute to avoid blocking while holding lock
 	if shouldRelease {
+		c.space.Release(key.String())
 		_, ok := <-c.vmPermits
 		if !ok {
 			log.G(ctx).WithField("namespace", key.Namespace).WithField("name", key.Name).

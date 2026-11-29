@@ -437,9 +437,34 @@ shutdown. Provide one of the key variables or `VZ_SSH_PASSWORD`.
 | `VZ_SSH_KEX_ALGORITHMS`         |          | Go SSH defaults   | Comma-separated KEX algorithm override (advanced troubleshooting).          |
 | `VZ_SSH_DIAL_TIMEOUT`           |          | `5s`              | Cap on TCP connect plus SSH handshake. Keeps `exec`/`attach` off an unreachable VM. |
 | `VZ_MIN_FREE_BYTES`            |          | `16106127360` (15 GiB) | Free-space floor on the image cache volume. A pull that would leave less is refused (after evicting unused cached images, least recently used first); a pull that drops below it is aborted. `0` disables. |
+| `VZ_VM_MIN_FREE_BYTES`          |          | `20000000000` (20 GB) | Free space that must stay on the volume of the VM clone disks (the temp dir). A VM starts only when `free - remaining reserve of the running VMs - reserve of the new VM >= this value`. A refused pod waits (it stays Pending) and retries every 5 s. A running VM is never stopped or paused. `0` turns the guard off. |
+| `VZ_VM_RESERVE_BYTES`           |          | `42949672960` (40 GiB) | Growth budget of one VM clone disk. The remaining reserve of a running VM is `max(0, budget - bytes its clone disks have grown)`, measured from the allocated size (`st_blocks`) since the clone, and capped by the virtual size of the boot disk. |
+| `VZ_VM_SPACE_METRICS_DIR`       |          |                   | node_exporter textfile directory. The kubelet writes `mac_node_vm_admission.prom` there every 15 s and on each decision: `mac_node_vm_admission_{free,reserved,min_free,reserve_per_vm}_bytes`, `_waiting`, `_admitted_total`, `_refused_total`, and per pod `mac_node_vm_disk_{grown,virtual}_bytes` and `mac_node_vm_disk_reserve_remaining_bytes`. |
 | `VZ_SSH_READINESS_TIMEOUT`      |          | `60s`             | Overall cap on the post-start SSH readiness loop. On expiry the pod fails.  |
 | `VZ_POSTSTART_TIMEOUT`          |          | `10s`             | Timeout for the postStart hook exec only.                                   |
 | `TERM`                          |          | `xterm-256color`  | Terminal type for interactive `exec`/`attach`.                             |
+
+#### Free-space admission for VMs
+
+A VM clone disk is sparse and grows while the guest runs. A check of free space only at VM start does not protect the host. So the
+kubelet reserves room for the growth of every VM:
+
+```text
+admit when  free - sum(remaining reserve of the running VMs) - reserve of the new VM >= VZ_VM_MIN_FREE_BYTES
+remaining reserve of a running VM = max(0, VZ_VM_RESERVE_BYTES - bytes its clone disks have grown)
+```
+
+- The check runs on the same queue as the VM slot limit (`VZ_MAX_MACOS_VMS`), after the image is pulled and before the clone is made.
+  A refused pod gives its slot back, stays Pending, and tries again every 5 s. It starts by itself when a running VM ends or space
+  is freed. The kubelet never stops or pauses a running VM.
+- Growth is the allocated size (`st_blocks`) of the clone files `macosvz_file_*.<pod uid>` in the temp directory now, minus their
+  allocated size right after the clone (a clone shares blocks with the cached image, so only later growth counts).
+- The reserve of a VM cannot be more than the virtual size of its boot disk (a guest cannot write more new blocks than the disk
+  holds). The log line `VM clone disk virtual size` shows the virtual size of each admitted VM.
+- Blocks that the guest overwrites inside shared clone blocks use new space but do not raise `st_blocks`. The guard then counts
+  too much reserve, which is the safe direction, and the live `free` value already shows the used space.
+- With the guard off (`VZ_VM_MIN_FREE_BYTES=0`) and when the provider stops, the kubelet removes `mac_node_vm_admission.prom`, so old
+  values never look live.
 
 #### Networking and side-cars
 
