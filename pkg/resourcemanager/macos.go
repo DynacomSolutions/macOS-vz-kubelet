@@ -9,9 +9,11 @@ import (
 	"time"
 
 	vmdata "github.com/agoda-com/macOS-vz-kubelet/internal/data/vm"
+	"github.com/agoda-com/macOS-vz-kubelet/internal/envcfg"
 	"github.com/agoda-com/macOS-vz-kubelet/internal/execerror"
 	"github.com/agoda-com/macOS-vz-kubelet/internal/sshconn"
 	"github.com/agoda-com/macOS-vz-kubelet/internal/vmcap"
+	"github.com/agoda-com/macOS-vz-kubelet/internal/vmspace"
 	"github.com/agoda-com/macOS-vz-kubelet/internal/volumes"
 	"github.com/agoda-com/macOS-vz-kubelet/pkg/downloader"
 	"github.com/agoda-com/macOS-vz-kubelet/pkg/event"
@@ -75,6 +77,9 @@ type MacOSClient struct {
 	eventRecorder              event.EventRecorder
 	networkInterfaceIdentifier string
 	vmPermits                  chan struct{}
+	// space is the free-space admission guard; nil turns it off (VZ_VM_MIN_FREE_BYTES=0).
+	space           *vmspace.Tracker
+	spaceMetricsDir string
 }
 
 // NewMacOSClient initializes a new MacOSClient instance.
@@ -92,6 +97,13 @@ func NewMacOSClient(ctx context.Context, eventRecorder event.EventRecorder, netw
 		downloadManager:            downloader.NewManager(eventRecorder, cachePath),
 		vmPermits:                  make(chan struct{}, vmcap.Configured()),
 		vms:                        vmdata.NewVirtualMachineData(),
+		space:                      newSpaceTracker(),
+		spaceMetricsDir:            os.Getenv(envcfg.EnvVMSpaceMetricsDir),
+	}
+	if c.space != nil {
+		cfg := c.space.Config()
+		log.G(ctx).Infof("VM free-space admission on: %d bytes must stay free, %d bytes reserve per VM, metrics dir %q", cfg.MinFree, cfg.ReservePerVM, c.spaceMetricsDir)
+		go c.runSpaceMetrics(ctx)
 	}
 	// Images referenced by any Pod/VM on this node must never be evicted.
 	c.downloadManager.SetInUse(func() (refs []string) {
@@ -346,6 +358,7 @@ func (c *MacOSClient) createVirtualMachineInstance(ctx context.Context, cfg conf
 		return nil, err
 	}
 
+	c.trackCloneDisks(ctx, types.NamespacedName{Namespace: params.Namespace, Name: params.Name}.String(), params.UID, cfg.BlockStoragePath, cfg.AuxiliaryStoragePath)
 	c.vms.Update(params.Namespace, params.Name, func(i vmdata.VirtualMachineInfo) vmdata.VirtualMachineInfo {
 		i.Resource.SetInstance(vm)
 		return i

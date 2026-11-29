@@ -24,9 +24,14 @@ func NewFileCloner() *FileCloner {
 	}
 }
 
+// ClonedPath returns the path that Clonefile uses for path and pattern.
+func (fc *FileCloner) ClonedPath(path, pattern string) string {
+	return filepath.Join(fc.TempDir, fc.FilenamePrefix+filepath.Base(path)+"."+pattern)
+}
+
 // Clonefile clones the file at the given path and returns the path of the cloned file.
 func (fc *FileCloner) Clonefile(path, pattern string) (string, error) {
-	clonedPath := filepath.Join(fc.TempDir, fc.FilenamePrefix+filepath.Base(path)+"."+pattern)
+	clonedPath := fc.ClonedPath(path, pattern)
 
 	// remove the overlay storage file if it already exists
 	_ = os.Remove(clonedPath)
