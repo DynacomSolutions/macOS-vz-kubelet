@@ -52,7 +52,9 @@ func buildImageMain(args []string) int {
 	)
 	var countUsers stringList
 	var attach stringList
+	var shareRO stringList
 	fs.Var(&attach, "attach-data-disk", "attach this already pulled data disk image (name:tag) read-only to the build VM (repeatable, at most 3); its size must differ from --data-disk-gib")
+	fs.Var(&shareRO, "share-ro", "share a host directory read-only into the build VM as <hostPath>:<tag> under /Volumes/My Shared Files/<tag> (repeatable, at most 3)")
 	fs.Var(&countUsers, "count-vm-user", "also count this user's Virtualization VMs as running macOS guests (repeatable), for example a user running tart")
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, buildImageUsage); fs.PrintDefaults() }
@@ -110,6 +112,7 @@ func buildImageMain(args []string) int {
 		NetworkInterface: os.Getenv("VZ_BRIDGE_INTERFACE"),
 		DataDiskGiB:      *dataGiB,
 		AttachDisks:      attach,
+		ShareRO:          shareRO,
 		ScriptTimeout:    *timeout,
 		CountVMUsers:     countUsers,
 	})

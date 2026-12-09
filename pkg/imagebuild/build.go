@@ -24,6 +24,7 @@ import (
 	"github.com/agoda-com/macOS-vz-kubelet/internal/buildutil"
 	"github.com/agoda-com/macOS-vz-kubelet/internal/envcfg"
 	vzssh "github.com/agoda-com/macOS-vz-kubelet/internal/ssh"
+	"github.com/agoda-com/macOS-vz-kubelet/internal/volumes"
 	"github.com/agoda-com/macOS-vz-kubelet/pkg/downloader"
 	"github.com/agoda-com/macOS-vz-kubelet/pkg/oci"
 	"github.com/agoda-com/macOS-vz-kubelet/pkg/resource"
@@ -69,6 +70,10 @@ type Options struct {
 	// existing Xcode disk onto the new one). Each must be a disk-only image under an allowed prefix.
 	AttachDisks []string
 
+	// ShareRO are read-only VirtioFS host directory shares in "<hostPath>:<tag>" form, mounted in
+	// the guest at "/Volumes/My Shared Files/<tag>" (at most 3).
+	ShareRO []string
+
 	CPU              uint
 	MemoryBytes      uint64
 	NetworkInterface string
@@ -112,6 +117,20 @@ func Run(ctx context.Context, o Options) (err error) {
 	}
 	if o.DataDiskGiB > maxDataDiskGiB {
 		return fmt.Errorf("--data-disk-gib %d is above the maximum of %d", o.DataDiskGiB, maxDataDiskGiB)
+	}
+	shares, err := buildutil.ParseShareRO(o.ShareRO)
+	if err != nil {
+		return err
+	}
+	var mounts []volumes.Mount
+	for _, s := range shares {
+		mounts = append(mounts, volumes.Mount{
+			Name:           "share-ro-" + s.Tag,
+			HostPath:       s.HostPath,
+			ContainerPath:  filepath.Join(config.MacOSSharedDirectoryPath, s.Tag),
+			ReadOnly:       true,
+			HostPathPrefix: s.HostPath,
+		})
 	}
 
 	script, err := buildutil.ReadFile(o.ScriptPath, buildutil.FilePolicy{MaxSize: maxScriptSize, OwnerUID: o.OwnerUID, ForbidBit: 0o022})
@@ -219,7 +238,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		AuxiliaryStoragePath:  auxPath,
 		HardwareModelData:     imgCfg.HardwareModelData,
 		MachineIdentifierData: imgCfg.MachineIdData,
-	}, disks)
+	}, mounts, disks)
 	if err != nil {
 		return err
 	}
@@ -320,12 +339,12 @@ func cloneInputs(imageDir string, bd *buildutil.BuildDir, ownerUID uint32) error
 }
 
 // bootClone starts a headless VM from the cloned disk (no overlay: the clone is the disk).
-func bootClone(ctx context.Context, o Options, cfg config.MacPlatformConfigurationOptions, disks []config.Disk) (*vm.VirtualMachineInstance, error) {
+func bootClone(ctx context.Context, o Options, cfg config.MacPlatformConfigurationOptions, mounts []volumes.Mount, disks []config.Disk) (*vm.VirtualMachineInstance, error) {
 	platform, err := config.NewPlatformConfiguration(ctx, cfg, false, "build-image")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create platform configuration: %w", err)
 	}
-	vmCfg, err := config.NewVirtualMachineConfiguration(ctx, platform, o.CPU, o.MemoryBytes, o.NetworkInterface, nil, disks, nil)
+	vmCfg, err := config.NewVirtualMachineConfiguration(ctx, platform, o.CPU, o.MemoryBytes, o.NetworkInterface, mounts, disks, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create virtual machine configuration: %w", err)
 	}
