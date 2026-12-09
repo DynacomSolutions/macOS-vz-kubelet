@@ -307,7 +307,7 @@ func RunCreateBase(ctx context.Context, o BaseOptions) (err error) {
 		}
 	}
 
-	instance, err := bootClone(ctx, Options{CPU: o.CPU, MemoryBytes: o.MemoryBytes, NetworkInterface: o.NetworkInterface, IPLookupTimeout: firstBootIPBudget}, platformOpts, nil)
+	instance, err := bootClone(ctx, Options{CPU: o.CPU, MemoryBytes: o.MemoryBytes, NetworkInterface: o.NetworkInterface, IPLookupTimeout: firstBootIPBudget}, platformOpts, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -341,7 +341,7 @@ func RunCreateBase(ctx context.Context, o BaseOptions) (err error) {
 			}
 		}
 		logger.Info("First script done; booting the guest again for the then-script")
-		next, err := bootClone(ctx, Options{CPU: o.CPU, MemoryBytes: o.MemoryBytes, NetworkInterface: o.NetworkInterface, IPLookupTimeout: firstBootIPBudget}, platformOpts, nil)
+		next, err := bootClone(ctx, Options{CPU: o.CPU, MemoryBytes: o.MemoryBytes, NetworkInterface: o.NetworkInterface, IPLookupTimeout: firstBootIPBudget}, platformOpts, nil, nil)
 		if instance, err = keepOnError(instance, next, err); err != nil {
 			return err
 		}
@@ -770,7 +770,7 @@ func buildPhases(o BaseOptions) []string {
 // password as the first line of stdin, and stops the VM from the host.
 func runPreRecovery(ctx context.Context, o BaseOptions, p config.MacPlatformConfigurationOptions, script []byte, guestPassword string) error {
 	logger := log.G(ctx)
-	instance, err := bootClone(ctx, Options{CPU: o.CPU, MemoryBytes: o.MemoryBytes, NetworkInterface: o.NetworkInterface, IPLookupTimeout: firstBootIPBudget}, p, nil)
+	instance, err := bootClone(ctx, Options{CPU: o.CPU, MemoryBytes: o.MemoryBytes, NetworkInterface: o.NetworkInterface, IPLookupTimeout: firstBootIPBudget}, p, nil, nil)
 	if err != nil {
 		return err
 	}
